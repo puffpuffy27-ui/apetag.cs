@@ -1,0 +1,145 @@
+
+using UnityEngine;
+
+[RequireComponent(typeof(Rigidbody), typeof(CapsuleCollider))]
+public class ApeTag : MonoBehaviour
+{
+    public Transform head, leftController, rightController;
+    public LayerMask climbable;
+    public float jumpBoost = 1.1f, maxSpeed = 7f, botSpeed = 2.5f;
+
+    class Hand
+    {
+        public Transform controller, visual;
+        public Vector3 anchor, normal, last;
+        public bool touching;
+    }
+
+    Hand[] hands;
+    Rigidbody body, bot;
+    CapsuleCollider capsule;
+    bool wasTouching, playerIsIt;
+    float nextTagTime;
+
+    void Start()
+    {
+        body = GetComponent<Rigidbody>();
+        body.freezeRotation = true;
+        capsule = GetComponent<CapsuleCollider>();
+        capsule.radius = 0.2f;
+        capsule.height = 0.5f;
+
+        hands = new[] { MakeHand(leftController), MakeHand(rightController) };
+
+        GameObject enemy = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        enemy.transform.position = transform.position + new Vector3(0, 1, 6);
+        bot = enemy.AddComponent<Rigidbody>();
+        bot.freezeRotation = true;
+        SetColors();
+        nextTagTime = Time.time + 3f;
+    }
+
+    Hand MakeHand(Transform controller)
+    {
+        GameObject ball = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        Destroy(ball.GetComponent<Collider>());
+        ball.transform.localScale = Vector3.one * 0.14f;
+        return new Hand { controller = controller, visual = ball.transform, last = controller.position };
+    }
+
+    void FixedUpdate()
+    {
+        Vector3 offset = transform.InverseTransformPoint(head.position);
+        capsule.center = new Vector3(offset.x, 0.3f, offset.z);
+
+        MovePlayer();
+        MoveBot();
+        CheckTag();
+    }
+
+    void MovePlayer()
+    {
+        Vector3 push = Vector3.zero;
+        int count = 0;
+
+        foreach (Hand hand in hands)
+        {
+            Vector3 wanted = hand.controller.position;
+
+            if (hand.touching)
+            {
+                if (Vector3.Dot(wanted - hand.anchor, hand.normal) > 0.02f ||
+                    Vector3.Distance(wanted, hand.anchor) > 0.6f)
+                    hand.touching = false;
+            }
+            else
+            {
+                Vector3 move = wanted - hand.last;
+                if (Physics.SphereCast(hand.last, 0.07f, move.normalized,
+                        out RaycastHit hit, move.magnitude, climbable))
+                {
+                    hand.touching = true;
+                    hand.normal = hit.normal;
+                    hand.anchor = hit.point + hit.normal * 0.07f;
+                }
+            }
+
+            hand.last = hand.touching ? hand.anchor : wanted;
+            hand.visual.position = hand.last;
+
+            if (hand.touching)
+            {
+                push += hand.anchor - wanted;
+                count++;
+            }
+        }
+
+        body.useGravity = count == 0;
+
+        if (count > 0)
+            body.linearVelocity = Vector3.ClampMagnitude(push / count / Time.fixedDeltaTime, maxSpeed);
+        else if (wasTouching)
+            body.linearVelocity = Vector3.ClampMagnitude(body.linearVelocity * jumpBoost, maxSpeed);
+
+        wasTouching = count > 0;
+    }
+
+    void MoveBot()
+    {
+        Vector3 direction = head.position - bot.position;
+        direction.y = 0;
+        if (playerIsIt) direction = -direction;   // bot runs away
+
+        Vector3 velocity = direction.normalized * botSpeed;
+        velocity.y = bot.linearVelocity.y;
+        bot.linearVelocity = velocity;
+    }
+
+    void CheckTag()
+    {
+        if (Time.time < nextTagTime) return;
+
+        bool tagged = false;
+        if (playerIsIt)
+        {
+            foreach (Hand hand in hands)
+                if (Vector3.Distance(hand.visual.position, bot.position) < 0.8f) tagged = true;
+        }
+        else
+        {
+            tagged = Vector3.Distance(head.position, bot.position) < 0.8f;
+        }
+
+        if (!tagged) return;
+        playerIsIt = !playerIsIt;
+        nextTagTime = Time.time + 2f;
+        SetColors();
+    }
+
+    void SetColors()
+    {
+        bot.GetComponent<Renderer>().material.color = playerIsIt ? Color.green : Color.red;
+        foreach (Hand hand in hands)
+            hand.visual.GetComponent<Renderer>().material.color = playerIsIt ? Color.red : Color.gray;
+    }
+}
