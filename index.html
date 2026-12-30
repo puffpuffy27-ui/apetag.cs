@@ -1,145 +1,206 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ape Tag</title>
+<style>
+  body { margin: 0; overflow: hidden; font-family: sans-serif; }
+  #info { position: fixed; top: 10px; left: 10px; color: white; background: #0008; padding: 10px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info">Click to play. WASD move, mouse look, Space jump.</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
 
-using UnityEngine;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 200);
+const rig = new THREE.Group();
+rig.position.set(0, 0.9, 5);
+rig.add(camera);
+scene.add(rig);
 
-[RequireComponent(typeof(Rigidbody), typeof(CapsuleCollider))]
-public class ApeTag : MonoBehaviour
-{
-    public Transform head, leftController, rightController;
-    public LayerMask climbable;
-    public float jumpBoost = 1.1f, maxSpeed = 7f, botSpeed = 2.5f;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.append(renderer.domElement, VRButton.createButton(renderer));
 
-    class Hand
-    {
-        public Transform controller, visual;
-        public Vector3 anchor, normal, last;
-        public bool touching;
-    }
+scene.add(new THREE.HemisphereLight(0xffffff, 0x446622, 2.5));
 
-    Hand[] hands;
-    Rigidbody body, bot;
-    CapsuleCollider capsule;
-    bool wasTouching, playerIsIt;
-    float nextTagTime;
-
-    void Start()
-    {
-        body = GetComponent<Rigidbody>();
-        body.freezeRotation = true;
-        capsule = GetComponent<CapsuleCollider>();
-        capsule.radius = 0.2f;
-        capsule.height = 0.5f;
-
-        hands = new[] { MakeHand(leftController), MakeHand(rightController) };
-
-        GameObject enemy = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        enemy.transform.position = transform.position + new Vector3(0, 1, 6);
-        bot = enemy.AddComponent<Rigidbody>();
-        bot.freezeRotation = true;
-        SetColors();
-        nextTagTime = Time.time + 3f;
-    }
-
-    Hand MakeHand(Transform controller)
-    {
-        GameObject ball = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        Destroy(ball.GetComponent<Collider>());
-        ball.transform.localScale = Vector3.one * 0.14f;
-        return new Hand { controller = controller, visual = ball.transform, last = controller.position };
-    }
-
-    void FixedUpdate()
-    {
-        Vector3 offset = transform.InverseTransformPoint(head.position);
-        capsule.center = new Vector3(offset.x, 0.3f, offset.z);
-
-        MovePlayer();
-        MoveBot();
-        CheckTag();
-    }
-
-    void MovePlayer()
-    {
-        Vector3 push = Vector3.zero;
-        int count = 0;
-
-        foreach (Hand hand in hands)
-        {
-            Vector3 wanted = hand.controller.position;
-
-            if (hand.touching)
-            {
-                if (Vector3.Dot(wanted - hand.anchor, hand.normal) > 0.02f ||
-                    Vector3.Distance(wanted, hand.anchor) > 0.6f)
-                    hand.touching = false;
-            }
-            else
-            {
-                Vector3 move = wanted - hand.last;
-                if (Physics.SphereCast(hand.last, 0.07f, move.normalized,
-                        out RaycastHit hit, move.magnitude, climbable))
-                {
-                    hand.touching = true;
-                    hand.normal = hit.normal;
-                    hand.anchor = hit.point + hit.normal * 0.07f;
-                }
-            }
-
-            hand.last = hand.touching ? hand.anchor : wanted;
-            hand.visual.position = hand.last;
-
-            if (hand.touching)
-            {
-                push += hand.anchor - wanted;
-                count++;
-            }
-        }
-
-        body.useGravity = count == 0;
-
-        if (count > 0)
-            body.linearVelocity = Vector3.ClampMagnitude(push / count / Time.fixedDeltaTime, maxSpeed);
-        else if (wasTouching)
-            body.linearVelocity = Vector3.ClampMagnitude(body.linearVelocity * jumpBoost, maxSpeed);
-
-        wasTouching = count > 0;
-    }
-
-    void MoveBot()
-    {
-        Vector3 direction = head.position - bot.position;
-        direction.y = 0;
-        if (playerIsIt) direction = -direction;   // bot runs away
-
-        Vector3 velocity = direction.normalized * botSpeed;
-        velocity.y = bot.linearVelocity.y;
-        bot.linearVelocity = velocity;
-    }
-
-    void CheckTag()
-    {
-        if (Time.time < nextTagTime) return;
-
-        bool tagged = false;
-        if (playerIsIt)
-        {
-            foreach (Hand hand in hands)
-                if (Vector3.Distance(hand.visual.position, bot.position) < 0.8f) tagged = true;
-        }
-        else
-        {
-            tagged = Vector3.Distance(head.position, bot.position) < 0.8f;
-        }
-
-        if (!tagged) return;
-        playerIsIt = !playerIsIt;
-        nextTagTime = Time.time + 2f;
-        SetColors();
-    }
-
-    void SetColors()
-    {
-        bot.GetComponent<Renderer>().material.color = playerIsIt ? Color.green : Color.red;
-        foreach (Hand hand in hands)
-            hand.visual.GetComponent<Renderer>().material.color = playerIsIt ? Color.red : Color.gray;
-    }
+// World
+const solids = [];
+function box(x, y, z, w, h, d, color) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d),
+    new THREE.MeshLambertMaterial({ color }));
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  solids.push(new THREE.Box3().setFromObject(mesh));
 }
+box(0, -5, 0, 30, 10, 30, 0x3a7d2c);
+box(0, 2, -15.5, 32, 4, 1, 0x8b5a2b);
+box(0, 2, 15.5, 32, 4, 1, 0x8b5a2b);
+box(-15.5, 2, 0, 1, 4, 30, 0x8b5a2b);
+box(15.5, 2, 0, 1, 4, 30, 0x8b5a2b);
+box(-5, 0.5, -3, 2, 1, 2, 0x777777);
+box(6, 1, -6, 2, 2, 2, 0x777777);
+box(4, 0.4, 4, 3, 0.8, 1.5, 0x777777);
+
+// Returns where a ball of radius r should sit if it is inside something
+function contact(p, r) {
+  for (const b of solids) {
+    const big = b.clone().expandByScalar(r);
+    if (!big.containsPoint(p)) continue;
+    let best = null;
+    for (const axis of ['x', 'y', 'z']) {
+      for (const [edge, sign] of [[big.min[axis], -1], [big.max[axis], 1]]) {
+        const depth = Math.abs(p[axis] - edge);
+        if (!best || depth < best.depth) best = { depth, axis, edge, sign };
+      }
+    }
+    const point = p.clone();
+    point[best.axis] = best.edge;
+    const normal = new THREE.Vector3();
+    normal[best.axis] = best.sign;
+    return { point, normal };
+  }
+  return null;
+}
+
+function ball(radius, color) {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius),
+    new THREE.MeshLambertMaterial({ color }));
+  scene.add(mesh);
+  return mesh;
+}
+
+// VR hands
+const hands = [0, 1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i);
+  rig.add(grip);
+  return { grip, mesh: ball(0.07, 0x6b4a2f), anchor: null, normal: null };
+});
+
+// Bot
+const bot = ball(0.45, 0xff0000);
+bot.position.set(0, 0.45, -8);
+
+let playerIsIt = false, nextTag = 3, time = 0, wasTouching = false;
+const velocity = new THREE.Vector3();
+const keys = {};
+addEventListener('keydown', e => keys[e.code] = true);
+addEventListener('keyup', e => keys[e.code] = false);
+renderer.domElement.addEventListener('click', () => renderer.domElement.requestPointerLock());
+camera.rotation.order = 'YXZ';
+addEventListener('mousemove', e => {
+  if (!document.pointerLockElement) return;
+  camera.rotation.y -= e.movementX * 0.002;
+  camera.rotation.x = Math.max(-1.5, Math.min(1.5, camera.rotation.x - e.movementY * 0.002));
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.xr.addEventListener('sessionend', () => {
+  camera.position.set(0, 0, 0);
+  camera.rotation.set(0, 0, 0);
+  rig.position.set(0, 0.9, 5);
+});
+
+const headPos = () => rig.position.clone().add(camera.position);
+
+function moveWithHands(dt) {
+  const push = new THREE.Vector3();
+  let count = 0;
+  for (const hand of hands) {
+    const wanted = rig.position.clone().add(hand.grip.position);
+    if (hand.anchor) {
+      const away = wanted.clone().sub(hand.anchor);
+      if (away.dot(hand.normal) > 0.02 || away.length() > 0.6) hand.anchor = null;
+    } else {
+      const hit = contact(wanted, 0.07);
+      if (hit) { hand.anchor = hit.point; hand.normal = hit.normal; }
+    }
+    hand.mesh.position.copy(hand.anchor || wanted);
+    if (hand.anchor) { push.add(hand.anchor).sub(wanted); count++; }
+  }
+  if (count) {
+    push.divideScalar(count);
+    rig.position.add(push);
+    velocity.copy(push).divideScalar(dt).clampLength(0, 7);
+  } else if (wasTouching) {
+    velocity.multiplyScalar(1.1).clampLength(0, 7);
+  }
+  wasTouching = count > 0;
+  return count > 0;
+}
+
+function moveWithKeys() {
+  const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+  const s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  const move = new THREE.Vector3(s, 0, -f).normalize()
+    .applyAxisAngle(new THREE.Vector3(0, 1, 0), camera.rotation.y).multiplyScalar(4);
+  velocity.x = move.x;
+  velocity.z = move.z;
+}
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05) || 0.016;
+  time += dt;
+  const vr = renderer.xr.isPresenting;
+  hands.forEach(h => h.mesh.visible = vr);
+
+  let holding = false;
+  if (vr) holding = moveWithHands(dt);
+  else moveWithKeys();
+
+  if (!holding) {
+    velocity.y -= 9.8 * dt;
+    rig.position.addScaledVector(velocity, dt);
+  }
+
+  // Body collision
+  const chest = headPos();
+  chest.y -= 0.6;
+  const hit = contact(chest, 0.3);
+  if (hit) {
+    rig.position.add(hit.point.sub(chest));
+    const into = velocity.dot(hit.normal);
+    if (into < 0) velocity.addScaledVector(hit.normal, -into);
+    if (!vr && keys.Space && hit.normal.y > 0) velocity.y = 5;
+  }
+
+  // Bot chases or runs away
+  const head = headPos();
+  const dir = head.clone().sub(bot.position).setY(0).normalize();
+  if (playerIsIt) dir.negate();
+  bot.position.addScaledVector(dir, 2.5 * dt);
+  const botHit = contact(bot.position.clone().setY(0.5), 0.45);
+  if (botHit) { bot.position.x = botHit.point.x; bot.position.z = botHit.point.z; }
+
+  // Tagging
+  const touchers = playerIsIt && vr ? hands.map(h => h.mesh.position) : [head];
+  if (time > nextTag && touchers.some(p => p.distanceTo(bot.position) < 0.9)) {
+    playerIsIt = !playerIsIt;
+    nextTag = time + 2;
+    bot.material.color.set(playerIsIt ? 0x00ff00 : 0xff0000);
+  }
+  document.getElementById('info').textContent =
+    (playerIsIt ? "You're IT! Catch the green ball. " : "Run from the red ball! ") +
+    "Click, then WASD + mouse + Space.";
+
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
